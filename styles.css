@@ -27,7 +27,11 @@ input,select{width:100%;margin:5px 0;background:white;color:#15274a}
 .slot{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;min-height:42px;background:#e5eaf2;border-radius:6px}
 .slot small{display:block}
 .slot button{padding:6px 8px;font-size:12px}
-.slot.used{background:#087653;color:white}
+.slot.used{background:#1d4fbf;color:white}
+.slot.ready{background:#087653;color:white}
+.slot.missing{background:#b3142f;color:white}
+.acts{display:flex;gap:4px;flex-shrink:0}
+button.slot{width:100%;margin:0;border:1px dashed #8296b5;color:#15274a;box-shadow:none;justify-content:center;font-size:13px}
 .slot.held{background:#e5a02c;color:#352000}
 .donor{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0}
 .muted{color:#53617c;font-size:13px}
