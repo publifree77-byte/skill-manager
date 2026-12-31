@@ -192,8 +192,10 @@ const matches = (key, ...fields) => norm(fields.join(' ')).includes(norm(query[k
 const day = iso => { const t = new Date(iso); return isNaN(t) ? '' : t.toLocaleDateString('es-ES'); };
 
 function slots(y) {
-  const u = y.skills.length, p = pending(y).length;
-  return `<div class="slots">${Array.from({ length: MAX }, (_, i) => `<span class="${i < u ? 'used' : i < u + p ? 'held' : ''}">${i < u ? '✓' : i < u + p ? '🔒' : '+'}</span>`).join('')}</div><small>${u} RECIBIDAS · ${p} RESERVADAS · ${free(y)} LIBRES</small>`;
+  const got = y.skills.map((s, i) => `<div class="slot used"><span>✓ ${esc(s)}</span>${btn('removeSkill', 'Quitar', 'red', `data-id="${y.id}" data-index="${i}"`)}</div>`);
+  const held = pending(y).map(r => `<div class="slot held"><span>🔒 ${esc(r.skill)}<small>Reservada · donante: ${esc(r.from)}</small></span></div>`);
+  const empty = Array.from({ length: free(y) }, () => '<div class="slot"><span>+ Libre</span></div>');
+  return `<div class="slots">${[...got, ...held, ...empty].join('')}</div><small>${got.length} RECIBIDAS · ${held.length} RESERVADAS · ${free(y)} LIBRES</small>`;
 }
 
 /* ---------- listas filtrables ---------- */
@@ -215,14 +217,22 @@ const lists = {
     return acc().receivers.filter(y => matches('receivers', label(y), ...y.skills, ...y.skills.map(aliases))).map(y => {
       const id = `data-id="${y.id}"`;
       return `<div class="panel"><b>${esc(label(y))}</b>${slots(y)}
-      ${y.skills.map((s, i) => `<div class="line">✓ ${esc(s)} ${btn('removeSkill', 'Quitar', 'red', `${id} data-index="${i}"`)}</div>`).join('')}
-      ${pending(y).map(r => `<div class="line">🔒 ${esc(r.skill)} · ${esc(r.from)}</div>`).join('')}
       <div class="line">${free(y) ? btn('compatible', 'Donantes compatibles', 'green', id) + btn('existing', 'Registrar habilidad ya recibida', '', id) : ''}
       ${btn('editReceiver', 'Editar', 'blue', id)}${btn('delReceiver', 'Eliminar', 'red', id)}</div></div>`;
     }).join('') || '<div class="panel">Sin resultados</div>';
   },
-  transfers() {
-    return [...acc().transfers].reverse().filter(x => matches('transfers', x.skill, x.from, x.to)).map(x =>
+  find() {
+    const found = acc().donors.filter(x => matches('find', x.skill, aliases(x.skill)));
+    return [...new Set(found.map(x => x.skill))].sort((a, b) => a.localeCompare(b, 'es')).map(skill => {
+      const rows = found.filter(x => x.skill === skill);
+      return `<div class="line"><b>${esc(skill)}</b> <span class="muted">(${rows.filter(x => !x.reserved).length} libres)</span>${rows.map(x => {
+        const r = acc().reservations.find(r => r.donor === x.id);
+        return `<div class="donor"><span class="muted">Donante: ${esc(x.name)}${x.reserved ? '<br>🔒 Reservada para ' + esc(r?.to) : ''}</span>${x.reserved ? '' : btn('assign', 'Asignar receptor', 'orange', `data-id="${x.id}"`)}</div>`;
+      }).join('')}</div>`;
+    }).join('') || '<p>Ningún donante tiene esa habilidad.</p>';
+  },
+  history() {
+    return [...acc().transfers].reverse().filter(x => matches('history', x.skill, x.from, x.to)).map(x =>
       `<div class="line"><b>${esc(x.skill)}</b> <span class="muted">${esc(day(x.date))}</span><br>${esc(x.from)} → ${esc(x.to)}</div>`).join('') || 'Sin registros';
   },
   skills() {
@@ -235,12 +245,8 @@ const lists = {
   }
 };
 
-function moveForm(reserve) {
-  return `<div class="panel">
-  <select id="donor" aria-label="Donante y habilidad"><option value="">Donante y habilidad</option>${acc().donors.filter(x => !x.reserved).map(x => `<option value="${x.id}">${esc(x.name + ' · ' + x.skill)}</option>`).join('')}</select>
-  <select id="receiver" aria-label="Receptor"><option value="">Receptor</option>${acc().receivers.map(y => `<option value="${y.id}">${esc(label(y))} (${free(y)} libres)</option>`).join('')}</select>
-  ${btn('move', reserve ? 'Reservar' : 'Confirmar transferencia', reserve ? 'orange' : 'red', `data-reserve="${reserve ? 1 : ''}"`)}<div id="msg"></div></div>`;
-}
+const reserved = () => acc().reservations.map(x =>
+  `<div class="line"><b>${esc(x.skill)}</b> → ${esc(x.to)}<div class="muted">Donante: ${esc(x.from)}</div>${btn('complete', 'Confirmar transferencia', 'green', `data-id="${x.id}"`)}${btn('cancel', 'Cancelar reserva', 'red', `data-id="${x.id}"`)}</div>`).join('') || 'Sin reservas';
 
 /* ---------- pantallas ---------- */
 const pages = {
@@ -266,9 +272,10 @@ const pages = {
     <div class="panel">${combo('q', 'Buscar por habilidad o jugador', query.donors || '', 'data-search="donors"')}<div>${btn('group', 'Por habilidad', groupBy === 'skill' ? 'blue' : 'off', 'data-by="skill"')} ${btn('group', 'Por jugador', groupBy === 'name' ? 'blue' : 'off', 'data-by="name"')}</div><div id="list">${lists.donors()}</div></div>`,
   receivers: () => `<h2>RECEPTORES</h2><div class="panel"><input id="name" placeholder="Nombre" aria-label="Nombre"><select id="type" aria-label="Tipo">${options(TYPES)}</select><input id="edition" placeholder="Año o edición" aria-label="Año o edición">${picker()}${btn('addReceiver', 'Añadir receptor')}</div>
     <div class="panel">${search('receivers', 'Buscar receptor o habilidad')}</div><div id="list">${lists.receivers()}</div>`,
-  transfers: () => `<h2>TRANSFERENCIAS</h2>${moveForm(false)}<div class="panel">${search('transfers', 'Buscar en el historial')}<div id="list">${lists.transfers()}</div>${btn('csv', 'Exportar historial (CSV)', 'blue')}</div>`,
-  reservations: () => `<h2>RESERVAS</h2>${moveForm(true)}<div class="panel">${acc().reservations.map(x =>
-    `<div class="line"><b>${esc(x.skill)}</b><br>${esc(x.from)} → ${esc(x.to)}<br>${btn('complete', 'Transferir', 'green', `data-id="${x.id}"`)}${btn('cancel', 'Cancelar reserva', 'red', `data-id="${x.id}"`)}</div>`).join('') || 'Sin registros'}</div>`,
+  transfers: () => `<h2>TRANSFERENCIAS</h2><div class="panel"><label for="find">Buscar habilidad</label>${combo('find', 'Escribe o elige una habilidad', query.find || '', 'data-search="find"')}<div id="list-find">${lists.find()}</div></div>
+    <div class="panel"><b>Reservadas, pendientes de confirmar</b>${reserved()}</div>
+    <div class="panel">${search('history', 'Buscar en el historial')}<div id="list-history">${lists.history()}</div>${btn('csv', 'Exportar historial (CSV)', 'blue')}</div>`,
+  reservations: () => `<h2>RESERVAS</h2><div class="panel">${reserved()}</div>`,
   skills: () => `<h2>HABILIDADES</h2><div class="panel"><input id="newSkill" placeholder="Nueva habilidad" aria-label="Nueva habilidad">${btn('newSkill', 'Añadir a la lista')}</div><div class="panel">${search('skills', 'Buscar habilidad')}<div id="list">${lists.skills()}</div></div>`,
   backup: () => `<h2>COPIA DE SEGURIDAD</h2><div class="panel"><p>Exporta las dos cuentas y todos sus registros.</p>${btn('export', 'Guardar copia JSON')}<label for="file">Restaurar copia</label><input type="file" id="file" accept=".json,application/json"></div>`
 };
@@ -300,24 +307,16 @@ function openForm(title, html, onSave) {
 const twice = text => confirm(text) && confirm('Confirmación definitiva. ¿Continuar?');
 
 /* ---------- operaciones ---------- */
-// Devuelve un mensaje de error, o '' si se hizo (o se canceló).
-function move(donorId, receiverId, reserve) {
+// Devuelve un mensaje de error, o '' si se reservó.
+function reserve(donorId, receiverId) {
   const x = find('donors', donorId), y = find('receivers', receiverId);
   if (!x || !y) return 'Selecciona ambos jugadores';
   if (x.reserved) return 'Esa habilidad ya está reservada';
   if (!free(y)) return 'Sin plazas libres';
   if (has(y, x.skill)) return 'Habilidad duplicada';
-  if (!reserve && !confirm(`¿Transferir «${x.skill}» de ${x.name} a ${label(y)}? El donante se consumirá.`)) return '';
-  commit(reserve ? 'Reserva creada' : 'Transferencia realizada', () => {
-    const r = { id: ++data.seq, donor: x.id, receiver: y.id, skill: x.skill, from: x.name, to: label(y) };
-    if (reserve) {
-      x.reserved = true;
-      acc().reservations.push(r);
-    } else {
-      y.skills.push(x.skill);
-      acc().transfers.push({ ...r, date: new Date().toISOString() });
-      acc().donors = acc().donors.filter(z => z.id !== x.id);
-    }
+  commit(`Reservada para ${y.name}`, () => {
+    x.reserved = true;
+    acc().reservations.push({ id: ++data.seq, donor: x.id, receiver: y.id, skill: x.skill, from: x.name, to: label(y) });
   });
   return '';
 }
@@ -438,22 +437,25 @@ const actions = {
     const list = acc().donors.filter(x => !x.reserved && !has(y, x.skill));
     openForm('Donantes para ' + y.name, list.map(x => {
       const ids = `type="button" data-donor="${x.id}" data-receiver="${y.id}"`;
-      return `<div class="line"><b>${esc(x.skill)}</b> · ${esc(x.name)}<br>${btn('quick', 'Transferir', 'red', ids)}${btn('quick', 'Reservar', 'orange', ids + ' data-reserve="1"')}</div>`;
+      return `<div class="line"><b>${esc(x.skill)}</b><div class="muted">Donante: ${esc(x.name)}</div>${btn('quick', 'Reservar', 'orange', ids)}</div>`;
     }).join('') || '<p>No hay donantes compatibles disponibles.</p>');
   },
   quick(el) {
     $('dlg').close();
-    const error = move(+el.dataset.donor, +el.dataset.receiver, !!el.dataset.reserve);
+    const error = reserve(+el.dataset.donor, +el.dataset.receiver);
     if (error) alert(error);
   },
-  move(el) {
-    const error = move(+val('donor'), +val('receiver'), !!el.dataset.reserve);
-    if (error) $('msg').textContent = error;
+  assign(el) {
+    const x = find('donors', +el.dataset.id);
+    const list = acc().receivers.filter(y => free(y) && !has(y, x.skill));
+    openForm('Asignar ' + x.skill, list.map(y =>
+      `<div class="line"><b>${esc(label(y))}</b><div class="muted">${free(y)} casillas libres</div>${btn('quick', 'Reservar', 'orange', `type="button" data-donor="${x.id}" data-receiver="${y.id}"`)}</div>`
+    ).join('') || '<p>Ningún receptor tiene una casilla libre para esta habilidad.</p>');
   },
   complete(el) {
     const r = find('reservations', +el.dataset.id), y = find('receivers', r.receiver);
     if (!y || y.skills.length >= MAX) return alert('Sin plazas');
-    if (!confirm(`¿Transferir «${r.skill}» a ${r.to}?`)) return;
+    if (!confirm(`¿Transferir «${r.skill}» a ${r.to}? El donante se consumirá.`)) return;
     commit('Transferencia realizada', () => {
       y.skills.push(r.skill);
       acc().transfers.push({ ...r, date: new Date().toISOString() });
@@ -553,7 +555,7 @@ document.addEventListener('input', e => {
   const key = e.target.dataset.search;
   if (!key) return;
   query[key] = e.target.value;
-  $('list').innerHTML = lists[key]();
+  ($('list-' + key) || $('list')).innerHTML = lists[key]();
 });
 document.addEventListener('change', async e => {
   if (e.target.id !== 'file' || !e.target.files[0]) return;

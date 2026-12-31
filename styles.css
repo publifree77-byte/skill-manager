@@ -23,10 +23,13 @@ h2{text-align:center;color:#fcfc03}
 input,select{width:100%;margin:5px 0;background:white;color:#15274a}
 .line{padding:10px 0;border-bottom:1px solid #dce4ef;overflow-wrap:anywhere}
 .line button{padding:7px;font-size:12px;margin:4px}
-.slots{display:flex;gap:5px;margin:8px 0}
-.slots span{flex:1;text-align:center;padding:8px;background:#e5eaf2;border-radius:6px}
-.slots .used{background:#087653;color:white}
-.slots .held{background:#e5a02c;color:#352000}
+.slots{display:grid;gap:5px;margin:8px 0}
+.slot{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;min-height:42px;background:#e5eaf2;border-radius:6px}
+.slot small{display:block}
+.slot button{padding:6px 8px;font-size:12px}
+.slot.used{background:#087653;color:white}
+.slot.held{background:#e5a02c;color:#352000}
+.donor{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0}
 .muted{color:#53617c;font-size:13px}
 footer{text-align:center;color:#fcfc03;font-size:11px;margin:25px 0 5px}
 #msg{color:#9e1735;font-weight:bold}

@@ -1,6 +1,6 @@
 // Red primero: las versiones nuevas llegan solas; la caché sirve sin conexión.
-const CACHE = 'skill-manager-v2';
-const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'skill-manager-v4';
+const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.json', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', e => e.waitUntil(
   caches.open(CACHE)
