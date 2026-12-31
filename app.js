@@ -1,0 +1,586 @@
+'use strict';
+
+const KEY = 'skill2027';
+const ACCOUNTS = ['PS5', 'PC'];
+const TYPES = ['Épico', 'Showtime', 'Popular (POTW)', 'Big Time', 'Destacado', 'Estándar', 'Otro'];
+// Habilidades estándar (entrenables)
+const SKILLS = [
+  // Regate y control de balón
+  'Amago por detrás y giro', 'Bicicleta', 'Control con la suela', 'Doble toque', 'Elástica', 'Marsellesa', 'Rebote interior', 'Recorte con giro', 'Sombrero', 'Toque de espuela',
+  // Disparo y finalización
+  'Cabeceador', 'Disparo ascendente', 'Disparo con rosca', 'Disparo descendente', 'Disparo lejano', 'Especialista en penaltis', 'Finalización acrobática', 'Folha seca', 'Remate al primer toque', 'Vaselina',
+  // Pase y centro
+  'Centro con rosca', 'Pase al primer toque', 'Pase bombeado bajo', 'Pase en profundidad', 'Pase medido', 'Pase sin mirar', 'Rabona', 'Tiro con el exterior',
+  // Defensa y portería
+  'Bloqueador', 'Despeje acrobático', 'Entrada deslizante', 'Interceptador', 'Marcaje', 'Parapenaltis', 'Patadón en corto', 'Patadón en largo', 'Saque de meta largo', 'Superioridad aérea',
+  // Físico, táctica y mentalidad
+  'As en la manga', 'Capitanía', 'Delantero atrasado', 'Espíritu de lucha', 'Picardía', 'Saque de banda largo'
+];
+// Otros nombres con los que también se puede buscar (Latinoamérica)
+const ALIASES = { 'Recorte con giro': 'Cortada', 'Toque de espuela': 'Espuela', 'Disparo lejano': 'Tiro de larga distancia', 'Parapenaltis': 'Atajapenaltis', 'As en la manga': 'Súper refuerzo' };
+// Nombres de versiones anteriores de la app -> nombres actuales
+const OLD_NAMES = {
+  'Cabeceo': 'Cabeceador', 'Centro preciso': 'Centro con rosca', 'Pase ponderado': 'Pase medido', 'Giro de Marsella': 'Marsellesa', 'Intercepción': 'Interceptador',
+  'Super suplente': 'As en la manga', 'Disparo sin rotación': 'Folha seca', 'Exterior del pie': 'Tiro con el exterior', 'Acrobacias': 'Finalización acrobática',
+  'Bicicletas': 'Bicicleta', 'Disparo lejano con rosca': 'Disparo con rosca', 'Taconazo': 'Toque de espuela', 'Despeje tendido PT': 'Patadón en corto',
+  'Despeje largo PT': 'Patadón en largo', 'Saque largo PT': 'Saque de meta largo', 'Malicia': 'Picardía'
+};
+const CATALOG_VERSION = 3;
+const MAX = 5;
+
+/* ---------- utilidades ---------- */
+const $ = id => document.getElementById(id);
+const val = id => $(id).value.trim();
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Compara sin mayúsculas, tildes ni espacios sobrantes.
+const norm = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const read = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const write = (k, v) => { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } };
+
+/* ---------- datos ---------- */
+const emptyAccount = () => ({ donors: [], receivers: [], reservations: [], transfers: [] });
+const emptyData = () => ({ db: { PS5: emptyAccount(), PC: emptyAccount() }, seq: 0, version: CATALOG_VERSION });
+
+// Pasa los nombres antiguos a los actuales, una sola vez.
+function migrate(x) {
+  if (x.version >= CATALOG_VERSION) return x;
+  const swap = s => Object.hasOwn(OLD_NAMES, s) ? OLD_NAMES[s] : s;
+  ACCOUNTS.forEach(a => {
+    const d = x.db[a];
+    d.donors.forEach(r => { r.skill = swap(r.skill); });
+    d.receivers.forEach(y => { y.skills = [...new Set(y.skills.map(swap))]; });
+    [...d.reservations, ...d.transfers].forEach(r => { r.skill = swap(r.skill); });
+  });
+  if (x.custom) x.custom = x.custom.map(swap);
+  if (x.renamed) x.renamed = Object.fromEntries(Object.entries(x.renamed).map(([k, v]) => [swap(k), v]));
+  x.version = CATALOG_VERSION;
+  return x;
+}
+
+// Lanza un error si los datos no tienen la forma esperada.
+function validate(x) {
+  const need = ok => { if (!ok) throw new Error('Datos no válidos'); };
+  const id = n => Number.isSafeInteger(n) && n >= 0;
+  const str = s => typeof s === 'string';
+  const obj = o => o !== null && typeof o === 'object';
+  need(obj(x) && id(x.seq) && obj(x.db));
+  let max = x.seq;
+  for (const a of ACCOUNTS) {
+    const d = x.db[a];
+    need(obj(d) && ['donors', 'receivers', 'reservations', 'transfers'].every(k => Array.isArray(d[k])));
+    const check = (list, rule) => list.forEach(r => { need(obj(r) && id(r.id) && rule(r)); max = Math.max(max, r.id); });
+    check(d.donors, r => str(r.name) && str(r.skill) && typeof r.reserved === 'boolean');
+    check(d.receivers, r => str(r.name) && str(r.type) && str(r.edition) && Array.isArray(r.skills) && r.skills.every(str));
+    const move = r => id(r.donor) && id(r.receiver) && str(r.skill) && str(r.from) && str(r.to) && (r.date === undefined || str(r.date));
+    check(d.reservations, move);
+    check(d.transfers, move);
+  }
+  need(x.custom === undefined || (Array.isArray(x.custom) && x.custom.every(str)));
+  need(x.renamed === undefined || (obj(x.renamed) && Object.values(x.renamed).every(str)));
+  x.seq = max;
+  return x;
+}
+
+let data = emptyData();
+let locked = false;      // true: no se escribe para no pisar datos dañados
+let damaged = null;      // texto original que no se pudo leer
+let undoStack = [];
+
+function load() {
+  const raw = read(KEY);
+  if (raw === null) { data = emptyData(); return; }
+  try {
+    data = validate(JSON.parse(raw));
+    if (!(data.version >= CATALOG_VERSION)) write(KEY + '-antes-de-cambiar-nombres', raw);
+    migrate(data);
+  } catch (e) {
+    data = emptyData();
+    damaged = raw;
+    locked = !write(KEY + '-danado-' + Date.now(), raw);
+  }
+}
+
+// Aplica un cambio y lo guarda, dejando un punto para deshacer.
+function commit(message, change) {
+  undoStack.push(JSON.stringify(data));
+  if (undoStack.length > 20) undoStack.shift();
+  change();
+  persist();
+  render();
+  toast(message, true);
+}
+
+function persist() {
+  if (locked || !write(KEY, JSON.stringify(data))) alert('No se pudo guardar en el dispositivo. Exporta una copia de seguridad.');
+}
+
+function undo() {
+  if (!undoStack.length) return;
+  data = JSON.parse(undoStack.pop());
+  persist();
+  render();
+  toast('Cambio deshecho', false);
+}
+
+const acc = () => data.db[route.account];
+const find = (list, id) => acc()[list].find(x => x.id === id);
+const pending = y => acc().reservations.filter(r => r.receiver === y.id);
+const free = y => Math.max(0, MAX - y.skills.length - pending(y).length);
+const has = (y, skill, ignore) => [...y.skills.filter((s, i) => i !== ignore), ...pending(y).map(r => r.skill)].some(s => norm(s) === norm(skill));
+const label = y => y.name + ' · ' + y.type + ' ' + y.edition;
+const catalog = () => {
+  const all = new Map();
+  const add = s => { if (!all.has(norm(s))) all.set(norm(s), s); };
+  SKILLS.forEach(s => add(data.renamed?.[s] ?? s));
+  (data.custom || []).forEach(add);
+  ACCOUNTS.forEach(a => {
+    data.db[a].donors.forEach(d => add(d.skill));
+    data.db[a].receivers.forEach(y => y.skills.forEach(add));
+  });
+  return [...all.values()].sort((a, b) => a.localeCompare(b, 'es'));
+};
+const aliases = s => Object.hasOwn(ALIASES, s) ? ALIASES[s] : '';
+const exact = s => catalog().find(c => norm(c) === norm(s));
+const known = s => exact(s) || catalog().find(c => aliases(c) && norm(aliases(c)) === norm(s));
+
+/* ---------- navegación (también con el botón atrás del móvil) ---------- */
+let route = { page: 'home', account: '', i: 0 };
+const query = {};
+
+function resetDraft() { picks = []; pickLimit = MAX; lastSkill = ''; }
+function go(page, account = route.account) {
+  resetDraft();
+  route = { page, account, i: route.i + 1 };
+  history.pushState(route, '');
+  render();
+  scrollTo(0, 0);
+}
+addEventListener('popstate', e => {
+  route = e.state || { page: 'home', account: '', i: 0 };
+  if ($('dlg').open) $('dlg').close();
+  resetDraft();
+  render();
+});
+
+/* ---------- componentes ---------- */
+const btn = (act, text, cls = '', attrs = '') => `<button class="${cls}" data-act="${act}" ${attrs}>${text}</button>`;
+const tile = (page, cls, icon, title, sub, account = route.account) =>
+  btn('go', `<i>${icon}</i>${title}<br><small>${sub}</small>`, 'tile ' + cls, `data-page="${page}" data-account="${account}"`);
+const options = (list, selected) => list.map(s => `<option${s === selected ? ' selected' : ''}>${esc(s)}</option>`).join('');
+// Campo con desplegable que se filtra al escribir.
+const combo = (id, placeholder, value = '', extra = '') => `<div class="combo"><input id="${id}" role="combobox" aria-expanded="false" aria-label="${placeholder}" placeholder="${placeholder}" autocomplete="off" data-combo value="${esc(value)}" ${extra}><div class="options" role="listbox" hidden></div></div>`;
+let picks = [];       // habilidades elegidas en el formulario de receptor
+let pickLimit = MAX;
+const chips = () => `<small>${picks.length} de ${pickLimit} habilidades</small><div>${picks.map((s, i) => btn('unpick', esc(s) + ' ✕', 'chip', `type="button" data-index="${i}" aria-label="Quitar ${esc(s)}"`)).join('')}</div>`;
+const picker = () => `<label for="pick">Habilidades que ya tiene</label>${combo('pick', 'Escribe o elige una habilidad', '', 'data-pick')}<div id="chips">${chips()}</div>`;
+function addPick(text) {
+  const skill = known(text);
+  if (!skill) return false;
+  if (picks.length >= pickLimit) { alert(`Máximo ${pickLimit} habilidades`); return true; }
+  if (!picks.some(s => norm(s) === norm(skill))) picks.push(skill);
+  $('chips').innerHTML = chips();
+  return true;
+}
+// false si queda escrito algo que no está en la lista
+function takePending() {
+  const text = val('pick');
+  if (text && !addPick(text)) { alert(`«${text}» no está en la lista. Puedes añadirla en HABILIDADES.`); return false; }
+  return true;
+}
+const search = (key, placeholder) => `<input id="q" data-search="${key}" placeholder="${placeholder}" aria-label="${placeholder}" value="${esc(query[key] || '')}">`;
+const matches = (key, ...fields) => norm(fields.join(' ')).includes(norm(query[key] || ''));
+const day = iso => { const t = new Date(iso); return isNaN(t) ? '' : t.toLocaleDateString('es-ES'); };
+
+function slots(y) {
+  const u = y.skills.length, p = pending(y).length;
+  return `<div class="slots">${Array.from({ length: MAX }, (_, i) => `<span class="${i < u ? 'used' : i < u + p ? 'held' : ''}">${i < u ? '✓' : i < u + p ? '🔒' : '+'}</span>`).join('')}</div><small>${u} RECIBIDAS · ${p} RESERVADAS · ${free(y)} LIBRES</small>`;
+}
+
+/* ---------- listas filtrables ---------- */
+let groupBy = 'skill', lastSkill = '';
+const lists = {
+  donors() {
+    const found = acc().donors.filter(x => matches('donors', x.name) || matches('donors', x.skill, aliases(x.skill)));
+    const other = groupBy === 'skill' ? 'name' : 'skill';
+    return [...new Set(found.map(x => x[groupBy]))].sort((a, b) => a.localeCompare(b, 'es')).map(title => {
+      const rows = found.filter(x => x[groupBy] === title);
+      return `<div class="line"><b>${esc(title)}</b> <span class="muted">(${rows.length})</span>${rows.map(x => {
+        const r = acc().reservations.find(r => r.donor === x.id);
+        return `<div class="line">${esc(x[other])} ${x.reserved ? '🔒 Reservada para ' + esc(r?.to) :
+          btn('editDonor', 'Editar', 'blue', `data-id="${x.id}"`) + btn('delDonor', 'Eliminar', 'red', `data-id="${x.id}"`)}</div>`;
+      }).join('')}</div>`;
+    }).join('') || 'Sin resultados';
+  },
+  receivers() {
+    return acc().receivers.filter(y => matches('receivers', label(y), ...y.skills, ...y.skills.map(aliases))).map(y => {
+      const id = `data-id="${y.id}"`;
+      return `<div class="panel"><b>${esc(label(y))}</b>${slots(y)}
+      ${y.skills.map((s, i) => `<div class="line">✓ ${esc(s)} ${btn('removeSkill', 'Quitar', 'red', `${id} data-index="${i}"`)}</div>`).join('')}
+      ${pending(y).map(r => `<div class="line">🔒 ${esc(r.skill)} · ${esc(r.from)}</div>`).join('')}
+      <div class="line">${free(y) ? btn('compatible', 'Donantes compatibles', 'green', id) + btn('existing', 'Registrar habilidad ya recibida', '', id) : ''}
+      ${btn('editReceiver', 'Editar', 'blue', id)}${btn('delReceiver', 'Eliminar', 'red', id)}</div></div>`;
+    }).join('') || '<div class="panel">Sin resultados</div>';
+  },
+  transfers() {
+    return [...acc().transfers].reverse().filter(x => matches('transfers', x.skill, x.from, x.to)).map(x =>
+      `<div class="line"><b>${esc(x.skill)}</b> <span class="muted">${esc(day(x.date))}</span><br>${esc(x.from)} → ${esc(x.to)}</div>`).join('') || 'Sin registros';
+  },
+  skills() {
+    return catalog().filter(s => matches('skills', s, aliases(s))).map(s => {
+      const who = acc().donors.filter(x => norm(x.skill) === norm(s));
+      return `<div class="line"><b>${esc(s)}</b> · ${who.filter(x => !x.reserved).length} libres
+      ${who.length ? `<div class="muted">${who.map(x => esc(x.name) + (x.reserved ? ' 🔒' : '')).join(', ')}</div>` : ''}
+      ${btn('renameSkill', 'Cambiar nombre', 'blue', `data-skill="${esc(s)}"`)}</div>`;
+    }).join('') || 'Sin resultados';
+  }
+};
+
+function moveForm(reserve) {
+  return `<div class="panel">
+  <select id="donor" aria-label="Donante y habilidad"><option value="">Donante y habilidad</option>${acc().donors.filter(x => !x.reserved).map(x => `<option value="${x.id}">${esc(x.name + ' · ' + x.skill)}</option>`).join('')}</select>
+  <select id="receiver" aria-label="Receptor"><option value="">Receptor</option>${acc().receivers.map(y => `<option value="${y.id}">${esc(label(y))} (${free(y)} libres)</option>`).join('')}</select>
+  ${btn('move', reserve ? 'Reservar' : 'Confirmar transferencia', reserve ? 'orange' : 'red', `data-reserve="${reserve ? 1 : ''}"`)}<div id="msg"></div></div>`;
+}
+
+/* ---------- pantallas ---------- */
+const pages = {
+  home() {
+    const used = ACCOUNTS.some(a => data.db[a].donors.length || data.db[a].receivers.length || data.db[a].transfers.length);
+    const last = Number(read(KEY + '-copia'));
+    const old = used && (!last || Date.now() - last > 14 * 864e5);
+    return `<h2>ELIGE TU PLATAFORMA</h2>${old ? `<div class="notice">${last ? 'Tu última copia tiene más de 14 días.' : 'Aún no has guardado ninguna copia.'} ${btn('export', 'Guardar copia ahora', 'blue')}</div>` : ''}
+    <div class="tiles">${tile('menu', 'blue', '◈', 'PLAY 5', 'PlayStation', 'PS5')}${tile('menu', '', '▣', 'PC', 'Ordenador', 'PC')}</div>
+    <p>${btn('install', 'INSTALAR APLICACIÓN', 'yellow')}</p>${btn('go', 'COPIA DE SEGURIDAD', '', 'data-page="backup" data-account=""')}`;
+  },
+  menu() {
+    const d = acc();
+    return `<h2>CENTRO DE CONTROL</h2><p>${route.account}</p><div class="tiles">
+    ${tile('donors', 'blue', '♟', 'DONANTES', d.donors.filter(x => !x.reserved).length + ' disponibles')}
+    ${tile('receivers', 'green', '◎', 'RECEPTORES', d.receivers.length + ' jugadores')}
+    ${tile('transfers', 'red', '⇄', 'TRANSFERENCIAS', d.transfers.length + ' realizadas')}
+    ${tile('reservations', 'orange', '◷', 'RESERVAS', d.reservations.length + ' pendientes')}
+    ${tile('skills', 'purple', '✦', 'HABILIDADES', 'Catálogo')}
+    ${tile('backup', '', '▣', 'COPIA DE SEGURIDAD', 'Ambas cuentas')}</div>`;
+  },
+  donors: () => `<h2>DONANTES</h2><div class="panel"><label for="skill">Nuevo donante</label>${combo('skill', '1. Habilidad', lastSkill)}<input id="name" placeholder="2. Jugador donante" aria-label="Jugador donante">${btn('addDonor', 'Añadir')}</div>
+    <div class="panel">${combo('q', 'Buscar por habilidad o jugador', query.donors || '', 'data-search="donors"')}<div>${btn('group', 'Por habilidad', groupBy === 'skill' ? 'blue' : 'off', 'data-by="skill"')} ${btn('group', 'Por jugador', groupBy === 'name' ? 'blue' : 'off', 'data-by="name"')}</div><div id="list">${lists.donors()}</div></div>`,
+  receivers: () => `<h2>RECEPTORES</h2><div class="panel"><input id="name" placeholder="Nombre" aria-label="Nombre"><select id="type" aria-label="Tipo">${options(TYPES)}</select><input id="edition" placeholder="Año o edición" aria-label="Año o edición">${picker()}${btn('addReceiver', 'Añadir receptor')}</div>
+    <div class="panel">${search('receivers', 'Buscar receptor o habilidad')}</div><div id="list">${lists.receivers()}</div>`,
+  transfers: () => `<h2>TRANSFERENCIAS</h2>${moveForm(false)}<div class="panel">${search('transfers', 'Buscar en el historial')}<div id="list">${lists.transfers()}</div>${btn('csv', 'Exportar historial (CSV)', 'blue')}</div>`,
+  reservations: () => `<h2>RESERVAS</h2>${moveForm(true)}<div class="panel">${acc().reservations.map(x =>
+    `<div class="line"><b>${esc(x.skill)}</b><br>${esc(x.from)} → ${esc(x.to)}<br>${btn('complete', 'Transferir', 'green', `data-id="${x.id}"`)}${btn('cancel', 'Cancelar reserva', 'red', `data-id="${x.id}"`)}</div>`).join('') || 'Sin registros'}</div>`,
+  skills: () => `<h2>HABILIDADES</h2><div class="panel"><input id="newSkill" placeholder="Nueva habilidad" aria-label="Nueva habilidad">${btn('newSkill', 'Añadir a la lista')}</div><div class="panel">${search('skills', 'Buscar habilidad')}<div id="list">${lists.skills()}</div></div>`,
+  backup: () => `<h2>COPIA DE SEGURIDAD</h2><div class="panel"><p>Exporta las dos cuentas y todos sus registros.</p>${btn('export', 'Guardar copia JSON')}<label for="file">Restaurar copia</label><input type="file" id="file" accept=".json,application/json"></div>`
+};
+
+function render() {
+  if (route.page !== 'home' && route.page !== 'backup' && !acc()) route.page = 'home';
+  $('view').innerHTML = (pages[route.page] || pages.home)();
+  $('navBack').disabled = route.i === 0;
+  $('warn').innerHTML = damaged === null ? '' :
+    `<div class="notice">No se pudieron leer los datos guardados. ${locked ? 'No se ha modificado el original.' : 'Se ha conservado una copia del original.'} ${btn('rescue', 'Descargar original', 'orange')}</div>`;
+}
+
+/* ---------- avisos y formularios ---------- */
+let toastTimer;
+function toast(message, canUndo) {
+  $('toast').innerHTML = `<span>${esc(message)}</span>${canUndo ? btn('undo', 'Deshacer', 'blue') : ''}`;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 8000);
+}
+
+function openForm(title, html, onSave) {
+  const dlg = $('dlg');
+  dlg.innerHTML = `<form><h3>${esc(title)}</h3>${html}<menu>${btn('close', 'Cerrar', 'red', 'type="button"')}${onSave ? '<button class="green">Guardar</button>' : ''}</menu></form>`;
+  dlg.querySelector('form').onsubmit = e => { e.preventDefault(); if (onSave && onSave() !== false) dlg.close(); };
+  dlg.showModal();
+}
+
+const twice = text => confirm(text) && confirm('Confirmación definitiva. ¿Continuar?');
+
+/* ---------- operaciones ---------- */
+// Devuelve un mensaje de error, o '' si se hizo (o se canceló).
+function move(donorId, receiverId, reserve) {
+  const x = find('donors', donorId), y = find('receivers', receiverId);
+  if (!x || !y) return 'Selecciona ambos jugadores';
+  if (x.reserved) return 'Esa habilidad ya está reservada';
+  if (!free(y)) return 'Sin plazas libres';
+  if (has(y, x.skill)) return 'Habilidad duplicada';
+  if (!reserve && !confirm(`¿Transferir «${x.skill}» de ${x.name} a ${label(y)}? El donante se consumirá.`)) return '';
+  commit(reserve ? 'Reserva creada' : 'Transferencia realizada', () => {
+    const r = { id: ++data.seq, donor: x.id, receiver: y.id, skill: x.skill, from: x.name, to: label(y) };
+    if (reserve) {
+      x.reserved = true;
+      acc().reservations.push(r);
+    } else {
+      y.skills.push(x.skill);
+      acc().transfers.push({ ...r, date: new Date().toISOString() });
+      acc().donors = acc().donors.filter(z => z.id !== x.id);
+    }
+  });
+  return '';
+}
+
+function download(name, content, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([content], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const today = () => new Date().toLocaleDateString('sv-SE');
+
+let installEvent;
+const actions = {
+  back: () => history.back(),
+  forward: () => history.forward(),
+  go: el => go(el.dataset.page, el.dataset.account),
+  undo,
+  close: () => $('dlg').close(),
+
+  addDonor() {
+    if (!val('name') || !val('skill')) return alert('Introduce habilidad y jugador');
+    const name = val('name'), skill = known(val('skill'));
+    if (!skill) return alert('Esa habilidad no está en la lista. Puedes añadirla en HABILIDADES.');
+    lastSkill = skill;
+    commit('Donante añadido', () => acc().donors.push({ id: ++data.seq, name, skill, reserved: false }));
+    $('name').focus();
+  },
+  group(el) { groupBy = el.dataset.by; render(); },
+  unpick(el) { picks.splice(+el.dataset.index, 1); $('chips').innerHTML = chips(); },
+  newSkill() {
+    const skill = val('newSkill');
+    if (!skill) return alert('Escribe el nombre');
+    if (known(skill)) return alert('Ya está en la lista');
+    commit('Habilidad añadida', () => { data.custom = [...(data.custom || []), skill]; });
+  },
+  renameSkill(el) {
+    const old = el.dataset.skill;
+    openForm('Cambiar nombre', `<input id="eSkill" value="${esc(old)}" aria-label="Nombre de la habilidad">`, () => {
+      const next = val('eSkill');
+      if (!next) return false;
+      if (norm(next) !== norm(old) && exact(next)) { alert('Ya existe una habilidad con ese nombre'); return false; }
+      const swap = s => norm(s) === norm(old) ? next : s;
+      commit('Nombre actualizado', () => {
+        const base = SKILLS.find(s => norm(data.renamed?.[s] ?? s) === norm(old));
+        if (base) data.renamed = { ...data.renamed, [base]: next };
+        if (data.custom) data.custom = data.custom.map(swap);
+        ACCOUNTS.forEach(a => {
+          const d = data.db[a];
+          d.donors.forEach(x => { x.skill = swap(x.skill); });
+          d.receivers.forEach(y => { y.skills = y.skills.map(swap); });
+          [...d.reservations, ...d.transfers].forEach(r => { r.skill = swap(r.skill); });
+        });
+      });
+    });
+  },
+  editDonor(el) {
+    const x = find('donors', +el.dataset.id);
+    openForm('Editar donante', `<label for="eName">Nombre</label><input id="eName" value="${esc(x.name)}"><label for="eSkill">Habilidad</label>${combo('eSkill', 'Habilidad', x.skill)}`, () => {
+      const name = val('eName'), skill = val('eSkill');
+      if (!name || !skill) { alert('Introduce nombre y habilidad'); return false; }
+      if (!known(skill)) { alert('Esa habilidad no está en la lista'); return false; }
+      commit('Donante actualizado', () => Object.assign(x, { name, skill: known(skill) }));
+    });
+  },
+  delDonor(el) {
+    const id = +el.dataset.id;
+    if (twice('¿Eliminar este registro?')) commit('Donante eliminado', () => { acc().donors = acc().donors.filter(x => x.id !== id); });
+  },
+
+  addReceiver() {
+    if (!val('name')) return alert('Introduce nombre');
+    if (!takePending()) return;
+    const y = { name: val('name'), type: val('type'), edition: val('edition'), skills: picks };
+    picks = [];
+    commit('Receptor añadido', () => acc().receivers.push({ id: ++data.seq, ...y }));
+  },
+  editReceiver(el) {
+    const y = find('receivers', +el.dataset.id);
+    const types = TYPES.includes(y.type) ? TYPES : [...TYPES, y.type];
+    // El selector del formulario de alta se quita para no repetir identificadores.
+    document.querySelector('#view #pick')?.closest('.panel').remove();
+    picks = [...y.skills];
+    pickLimit = MAX - pending(y).length;
+    openForm('Editar receptor', `<label for="eName">Nombre</label><input id="eName" value="${esc(y.name)}"><label for="eType">Tipo</label><select id="eType">${options(types, y.type)}</select><label for="eEdition">Año o edición</label><input id="eEdition" value="${esc(y.edition)}">${picker()}`, () => {
+      const name = val('eName');
+      if (!name) { alert('Introduce nombre'); return false; }
+      if (!takePending()) return false;
+      if (picks.some(s => pending(y).some(r => norm(r.skill) === norm(s)))) { alert('Una de esas habilidades ya está reservada para este jugador'); return false; }
+      commit('Receptor actualizado', () => {
+        Object.assign(y, { name, type: val('eType'), edition: val('eEdition'), skills: picks });
+        pending(y).forEach(r => { r.to = label(y); });
+      });
+    });
+    $('dlg').addEventListener('close', () => { resetDraft(); render(); }, { once: true });
+  },
+  delReceiver(el) {
+    const y = find('receivers', +el.dataset.id);
+    if (pending(y).length) return alert('Cancela primero sus reservas');
+    if (twice('¿Eliminar este registro?')) commit('Receptor eliminado', () => { acc().receivers = acc().receivers.filter(x => x !== y); });
+  },
+  existing(el) {
+    const y = find('receivers', +el.dataset.id);
+    openForm('Habilidad ya recibida', combo('eSkill', 'Escribe o elige una habilidad'), () => {
+      const skill = known(val('eSkill'));
+      if (!skill) { alert('Elige una habilidad de la lista'); return false; }
+      if (!free(y) || has(y, skill)) { alert('Sin plazas libres o habilidad duplicada'); return false; }
+      commit('Habilidad registrada', () => y.skills.push(skill));
+    });
+  },
+  removeSkill(el) {
+    const y = find('receivers', +el.dataset.id), i = +el.dataset.index;
+    if (confirm(`¿Quitar «${y.skills[i]}» de ${y.name}? El historial no cambia y el donante no se recupera.`)) commit('Habilidad quitada', () => y.skills.splice(i, 1));
+  },
+  compatible(el) {
+    const y = find('receivers', +el.dataset.id);
+    const list = acc().donors.filter(x => !x.reserved && !has(y, x.skill));
+    openForm('Donantes para ' + y.name, list.map(x => {
+      const ids = `type="button" data-donor="${x.id}" data-receiver="${y.id}"`;
+      return `<div class="line"><b>${esc(x.skill)}</b> · ${esc(x.name)}<br>${btn('quick', 'Transferir', 'red', ids)}${btn('quick', 'Reservar', 'orange', ids + ' data-reserve="1"')}</div>`;
+    }).join('') || '<p>No hay donantes compatibles disponibles.</p>');
+  },
+  quick(el) {
+    $('dlg').close();
+    const error = move(+el.dataset.donor, +el.dataset.receiver, !!el.dataset.reserve);
+    if (error) alert(error);
+  },
+  move(el) {
+    const error = move(+val('donor'), +val('receiver'), !!el.dataset.reserve);
+    if (error) $('msg').textContent = error;
+  },
+  complete(el) {
+    const r = find('reservations', +el.dataset.id), y = find('receivers', r.receiver);
+    if (!y || y.skills.length >= MAX) return alert('Sin plazas');
+    if (!confirm(`¿Transferir «${r.skill}» a ${r.to}?`)) return;
+    commit('Transferencia realizada', () => {
+      y.skills.push(r.skill);
+      acc().transfers.push({ ...r, date: new Date().toISOString() });
+      acc().donors = acc().donors.filter(x => x.id !== r.donor);
+      acc().reservations = acc().reservations.filter(x => x !== r);
+    });
+  },
+  cancel(el) {
+    const r = find('reservations', +el.dataset.id);
+    if (!twice('¿Cancelar reserva y liberar habilidad?')) return;
+    commit('Reserva cancelada', () => {
+      const x = find('donors', r.donor);
+      if (x) x.reserved = false;
+      acc().reservations = acc().reservations.filter(z => z !== r);
+    });
+  },
+
+  export() {
+    download(`skill-manager-${today()}.json`, JSON.stringify(data, null, 2), 'application/json');
+    write(KEY + '-copia', String(Date.now()));
+    render();
+  },
+  csv() {
+    // El apóstrofo evita que una hoja de cálculo ejecute texto como fórmula.
+    const cell = s => `"${String(s).replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`;
+    const rows = [['Fecha', 'Habilidad', 'Donante', 'Receptor'], ...acc().transfers.map(x => [day(x.date), x.skill, x.from, x.to])];
+    download(`historial-${route.account}-${today()}.csv`, '\ufeff' + rows.map(r => r.map(cell).join(';')).join('\r\n'), 'text/csv');
+  },
+  rescue: () => download(`datos-originales-${today()}.txt`, damaged, 'text/plain'),
+  install() {
+    if (installEvent) { installEvent.prompt(); installEvent = null; }
+    else alert('Abre la aplicación publicada en Chrome o Safari y usa Añadir a pantalla de inicio.');
+  }
+};
+
+/* ---------- desplegable con autocompletado ---------- */
+function showOptions(input, all) {
+  const box = input.nextElementSibling;
+  const text = all ? '' : norm(input.value);
+  const list = catalog().filter(s => norm(s + ' ' + aliases(s)).includes(text))
+    .sort((a, b) => norm(b).startsWith(text) - norm(a).startsWith(text));
+  box.innerHTML = list.map(s => `<div role="option" data-option="${esc(s)}">${esc(s)}${aliases(s) ? ` <span class="muted">(${esc(aliases(s))})</span>` : ''}</div>`).join('');
+  box.hidden = !list.length;
+  input.setAttribute('aria-expanded', String(!box.hidden));
+}
+function hideOptions(input) {
+  input.nextElementSibling.hidden = true;
+  input.setAttribute('aria-expanded', 'false');
+}
+function choose(input, value) {
+  input.value = value;
+  hideOptions(input);
+  if (input.dataset.pick !== undefined) { addPick(value); input.value = ''; }
+  if (input.dataset.search) input.dispatchEvent(new Event('input', { bubbles: true }));
+  hideOptions(input);
+}
+const isCombo = el => el.matches?.('[data-combo]');
+document.addEventListener('focusin', e => { if (isCombo(e.target)) showOptions(e.target, true); });
+document.addEventListener('focusout', e => { if (isCombo(e.target)) hideOptions(e.target); });
+document.addEventListener('input', e => { if (isCombo(e.target) && e.isTrusted) showOptions(e.target); });
+// Evita que el campo pierda el foco al tocar la lista.
+document.addEventListener('mousedown', e => { if (e.target.closest('.options')) e.preventDefault(); });
+document.addEventListener('click', e => {
+  if (isCombo(e.target)) return showOptions(e.target, true);
+  const option = e.target.closest('[data-option]');
+  if (option) choose(option.closest('.combo').querySelector('input'), option.dataset.option);
+});
+document.addEventListener('keydown', e => {
+  const input = e.target;
+  if (!isCombo(input)) return;
+  const box = input.nextElementSibling;
+  const items = [...box.children];
+  let i = items.findIndex(o => o.classList.contains('on'));
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (box.hidden) return showOptions(input, true);
+    items[i]?.classList.remove('on');
+    i = (i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    if (i < 0) i = items.length - 1;
+    items[i].classList.add('on');
+    items[i].scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter' && !box.hidden) {
+    const pick = items[i] || (input.value.trim() && !input.dataset.search ? items[0] : null);
+    if (pick) { e.preventDefault(); choose(input, pick.dataset.option); }
+  } else if (e.key === 'Escape' && !box.hidden) {
+    e.preventDefault();
+    hideOptions(input);
+  }
+});
+
+/* ---------- eventos ---------- */
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (el) actions[el.dataset.act](el);
+});
+document.addEventListener('input', e => {
+  const key = e.target.dataset.search;
+  if (!key) return;
+  query[key] = e.target.value;
+  $('list').innerHTML = lists[key]();
+});
+document.addEventListener('change', async e => {
+  if (e.target.id !== 'file' || !e.target.files[0]) return;
+  const input = e.target;
+  try {
+    const next = migrate(validate(JSON.parse(await input.files[0].text())));
+    if (twice('¿Sustituir todos los datos por esta copia?')) {
+      locked = false;
+      commit('Copia restaurada', () => { data = next; });
+    }
+  } catch (err) {
+    alert('Copia no válida');
+  }
+  input.value = '';
+});
+// Cambios hechos en otra pestaña
+addEventListener('storage', e => {
+  if (e.key !== KEY) return;
+  undoStack = [];
+  if ($('dlg').open) $('dlg').close();
+  load();
+  render();
+});
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; });
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+
+load();
+if (history.state) route = history.state;
+else history.replaceState(route, '');
+render();
