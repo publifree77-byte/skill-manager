@@ -236,7 +236,10 @@ const matches = (key, ...fields) => { const text = norm(fields.join(' ')); retur
 const wishes = y => (y.wanted || []).filter(s => !has(y, s)).slice(0, Math.max(0, MAX - y.skills.length - pending(y).length));
 const wants = (y, skill) => wishes(y).some(s => norm(s) === norm(skill));
 const canTake = (y, skill) => !has(y, skill) && (wants(y, skill) || total(y) < MAX);
-const donorsOf = skill => acc().donors.filter(x => !x.reserved && norm(x.skill) === norm(skill));
+const reservationOf = x => acc().reservations.find(r => r.donor === x.id);
+// Cada copia cuenta por separado: solo deja de estar libre la que se ha reservado.
+const taken = x => x.reserved;
+const donorsOf = skill => acc().donors.filter(x => !taken(x) && norm(x.skill) === norm(skill));
 const unwish = (y, skill) => { if (y.wanted) y.wanted = y.wanted.filter(s => norm(s) !== norm(skill)); };
 const nameKey = s => norm(s).split(' ').sort().join(' ');
 const duplicate = (name, type, edition, ignore) => acc().receivers.find(y => y !== ignore && nameKey(y.name) === nameKey(name) && y.type === type && norm(y.edition) === norm(edition));
@@ -253,7 +256,7 @@ function slots(y) {
   const receive = skill => btn('receive', 'RECIBIR', 'blue', `data-id="${y.id}" data-skill="${esc(skill)}"`);
   const row = (cls, title, note, buttons) => `<div class="slot ${cls}"><span>${title}<small>${note}</small></span><span class="acts">${buttons}</span></div>`;
   const got = y.skills.map(s => row('used', '✓ ' + esc(s), 'Recibida', remove('got', s)));
-  const held = pending(y).map(r => row('held', '🔒 ' + esc(r.skill), 'Reservada · donante: ' + esc(r.from), receive(r.skill) + remove('held', r.skill)));
+  const held = pending(y).map(r => row('held', '🔒 ' + esc(r.skill), 'Reservada · donante: ' + esc(r.from), receive(r.skill) + btn('cancel', 'DESHACER RESERVA', 'orange', `data-id="${r.id}"`) + remove('held', r.skill)));
   const wanted = wishes(y).map(s => {
     const who = donorsOf(s);
     return row('', '★ ' + esc(s), who.length ? 'Disponible: ' + esc([...new Set(who.map(x => x.name))].join(', ')) : 'Sin donante',
@@ -290,9 +293,9 @@ const lists = {
     const found = acc().donors.filter(x => matches('find', x.skill, aliases(x.skill)));
     return [...new Set(found.map(x => x.skill))].sort((a, b) => a.localeCompare(b, 'es')).map(skill => {
       const rows = found.filter(x => x.skill === skill);
-      return `<div class="line"><b>${esc(skill)}</b> <span class="muted">(${rows.filter(x => !x.reserved).length} libres)</span>${rows.map(x => {
-        const r = acc().reservations.find(r => r.donor === x.id);
-        return `<div class="donor"><span class="muted">Donante: ${esc(x.name)}${x.reserved ? '<br>🔒 Reservada para ' + esc(r?.to) : ''}</span>${x.reserved ? '' : btn('assign', 'Asignar receptor', 'orange', `data-id="${x.id}"`)}</div>`;
+      return `<div class="line"><b>${esc(skill)}</b> <span class="muted">(${rows.filter(x => !taken(x)).length} libres)</span>${rows.map(x => {
+        const r = reservationOf(x);
+        return `<div class="donor"><span class="muted">Donante: ${esc(x.name)}${taken(x) ? '<br>🔒 Reservada para ' + esc(r?.to) : ''}</span>${taken(x) ? '' : btn('assign', 'Asignar receptor', 'orange', `data-id="${x.id}"`)}</div>`;
       }).join('')}</div>`;
     }).join('') || '<p>Ningún donante tiene esa habilidad.</p>';
   },
@@ -303,15 +306,15 @@ const lists = {
   skills() {
     return catalog().filter(s => matches('skills', s, aliases(s))).map(s => {
       const who = acc().donors.filter(x => norm(x.skill) === norm(s));
-      return `<div class="line"><b>${esc(s)}</b> · ${who.filter(x => !x.reserved).length} libres
-      ${who.length ? `<div class="muted">${who.map(x => esc(x.name) + (x.reserved ? ' 🔒' : '')).join(', ')}</div>` : ''}
+      return `<div class="line"><b>${esc(s)}</b> · ${who.filter(x => !taken(x)).length} libres
+      ${who.length ? `<div class="muted">${who.map(x => esc(x.name) + (taken(x) ? ' 🔒' : '')).join(', ')}</div>` : ''}
       ${btn('renameSkill', 'Cambiar nombre', 'blue', `data-skill="${esc(s)}"`)}</div>`;
     }).join('') || 'Sin resultados';
   }
 };
 
 const reserved = () => acc().reservations.map(x =>
-  `<div class="line"><b>${esc(x.skill)}</b> → ${esc(x.to)}<div class="muted">Donante: ${esc(x.from)}</div>${btn('complete', 'Confirmar transferencia', 'green', `data-id="${x.id}"`)}${btn('cancel', 'Cancelar reserva', 'red', `data-id="${x.id}"`)}</div>`).join('') || 'Sin reservas';
+  `<div class="line"><b>${esc(x.skill)}</b> → ${esc(x.to)}<div class="muted">Donante: ${esc(x.from)}</div>${btn('complete', 'Confirmar transferencia', 'green', `data-id="${x.id}"`)}${btn('cancel', 'Deshacer reserva', 'red', `data-id="${x.id}"`)}</div>`).join('') || 'Sin reservas';
 
 /* ---------- pantallas ---------- */
 const pages = {
@@ -336,7 +339,7 @@ const pages = {
   donors: () => `<h2>DONANTES</h2><div class="panel"><label for="skill">Nuevo donante</label>${combo('skill', '1. Habilidad', lastSkill)}${combo('name', '2. Jugador donante', '', 'data-source="names"')}${btn('addDonor', 'Añadir')}</div>
     <div class="panel">${combo('q', 'Buscar por habilidad o jugador', query.donors || '', 'data-search="donors" data-source="all"')}<div>${btn('group', 'Por habilidad', groupBy === 'skill' ? 'blue' : 'off', 'data-by="skill"')} ${btn('group', 'Por jugador', groupBy === 'name' ? 'blue' : 'off', 'data-by="name"')}</div><div id="list">${lists.donors()}</div></div>`,
   receivers: () => `<h2>RECEPTORES</h2><div class="panel">${combo('name', 'Nombre y apellidos', '', 'data-source="names"')}<div id="same"></div><select id="type" aria-label="Tipo">${options(TYPES)}</select><input id="edition" placeholder="Año o edición" aria-label="Año o edición">${picker()}${btn('addReceiver', 'Añadir receptor')}</div>
-    <div class="panel">${combo('q', 'Buscar por nombre, apellidos o habilidad', query.receivers || '', 'data-search="receivers" data-source="all"')}</div><div id="list">${lists.receivers()}</div>`,
+    <div class="panel finder"><label for="q">🔍 BUSCAR JUGADOR YA CREADO</label>${combo('q', 'Nombre o habilidad', query.receivers || '', 'data-search="receivers" data-source="all"')}</div><div id="list">${lists.receivers()}</div>`,
   transfers: () => `<h2>TRANSFERENCIAS</h2><div class="panel"><label for="find">Buscar habilidad</label>${combo('find', 'Escribe o elige una habilidad', query.find || '', 'data-search="find"')}<div id="list-find">${lists.find()}</div></div>
     <div class="panel"><b>Reservadas, pendientes de confirmar</b>${reserved()}</div>
     <div class="panel">${search('history', 'Buscar en el historial')}<div id="list-history">${lists.history()}</div>${btn('csv', 'Exportar historial (CSV)', 'blue')}</div>`,
@@ -389,17 +392,18 @@ function transfer(r, y) {
 }
 function receiveFrom(donorId, receiverId) {
   const x = find('donors', donorId), y = find('receivers', receiverId);
-  if (!x || !y || x.reserved || !canTake(y, x.skill)) return alert('No se puede recibir esa habilidad');
+  if (!x || !y || taken(x) || !canTake(y, x.skill)) return alert('No se puede recibir esa habilidad');
   if (!confirm(`¿${y.name} recibe «${x.skill}» de ${x.name}?`)) return;
   commit('Habilidad recibida', () => transfer({ id: ++data.seq, donor: x.id, receiver: y.id, skill: x.skill, from: x.name, to: label(y) }, y));
 }
-const donorLines = (y, skill) => donorsOf(skill).map(x => {
+const donorLines = (y, skill) => donorsOf(skill).filter((x, i, all) => all.findIndex(z => norm(z.name) === norm(x.name)) === i).map(x => {
+  const copies = donorsOf(skill).filter(z => norm(z.name) === norm(x.name)).length;
   const ids = `type="button" data-donor="${x.id}" data-receiver="${y.id}"`;
-  return `<div class="line"><b>${esc(x.skill)}</b><div class="muted">Donante: ${esc(x.name)}</div>${btn('quickReceive', 'RECIBIR', 'blue', ids)}${btn('quick', 'Reservar', 'orange', ids)}</div>`;
+  return `<div class="line"><b>${esc(x.skill)}</b><div class="muted">Donante: ${esc(x.name)}${copies > 1 ? ` · ${copies} disponibles` : ''}</div>${btn('quickReceive', 'RECIBIR', 'blue', ids)}${btn('quick', 'Reservar', 'orange', ids)}</div>`;
 }).join('');
 
 // Lista de donantes de una habilidad, con la opción de no elegir ninguno al final.
-const donorChoice = (y, skill) => (donorLines(y, skill) || '<p>Ningún donante disponible tiene esta habilidad.</p>') +
+const donorChoice = (y, skill) => donorLines(y, skill) +
   btn('noDonor', 'RECIBIR SIN DONANTE', 'green wide', `type="button" data-id="${y.id}" data-skill="${esc(skill)}"`);
 function receiveAlone(y, skill) {
   if (!confirm(`¿Marcar «${skill}» como recibida por ${y.name} sin donante?`)) return;
@@ -410,7 +414,7 @@ function receiveAlone(y, skill) {
 function reserve(donorId, receiverId) {
   const x = find('donors', donorId), y = find('receivers', receiverId);
   if (!x || !y) return 'Selecciona ambos jugadores';
-  if (x.reserved) return 'Esa habilidad ya está reservada';
+  if (taken(x)) return 'Esa habilidad ya está reservada';
   if (has(y, x.skill)) return 'Habilidad duplicada';
   if (!canTake(y, x.skill)) return `Este jugador ya tiene ${MAX} habilidades`;
   commit(`Reservada para ${y.name}`, () => {
@@ -542,7 +546,7 @@ const actions = {
   },
   seek(el) {
     const y = find('receivers', +el.dataset.id), skill = el.dataset.skill;
-    openForm('Donantes de ' + skill, donorChoice(y, skill));
+    openForm('Donantes de ' + skill, donorLines(y, skill) || '<p>Ningún donante disponible tiene esta habilidad.</p>');
   },
   receive(el) {
     const y = find('receivers', +el.dataset.id), skill = el.dataset.skill;
@@ -633,8 +637,8 @@ const actions = {
   },
   cancel(el) {
     const r = find('reservations', +el.dataset.id);
-    if (!twice('¿Cancelar reserva y liberar habilidad?')) return;
-    commit('Reserva cancelada', () => {
+    if (!twice('¿Deshacer la reserva y liberar al donante?')) return;
+    commit('Reserva deshecha', () => {
       const x = find('donors', r.donor);
       if (x) x.reserved = false;
       const y = find('receivers', r.receiver);

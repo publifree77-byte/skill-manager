@@ -53,3 +53,6 @@ dialog menu{display:flex;gap:8px;justify-content:flex-end;padding:0;margin:12px 
 .off{background:#e5eaf2;color:#15274a;box-shadow:none}
 body{padding-bottom:80px}
 button.wide,.line button.wide{display:block;width:100%;margin:10px 0 0;padding:16px;font-size:17px}
+.finder label{color:#123caa;margin:0 0 4px}
+.finder input{background:#fcfc03;color:#123caa;border:2px solid #123caa;font-weight:bold}
+.finder input::placeholder{color:#123caa;opacity:1}
