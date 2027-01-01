@@ -52,3 +52,4 @@ dialog menu{display:flex;gap:8px;justify-content:flex-end;padding:0;margin:12px 
 .chip{padding:7px 10px;font-size:13px;margin:4px 4px 4px 0}
 .off{background:#e5eaf2;color:#15274a;box-shadow:none}
 body{padding-bottom:80px}
+button.wide,.line button.wide{display:block;width:100%;margin:10px 0 0;padding:16px;font-size:17px}

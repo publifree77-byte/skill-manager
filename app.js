@@ -281,8 +281,9 @@ const lists = {
     return acc().receivers.filter(y => { const all = [...y.skills, ...pending(y).map(r => r.skill), ...wishes(y)]; return matches('receivers', label(y), ...all, ...all.map(aliases)); }).map(y => {
       const id = `data-id="${y.id}"`;
       return `<div class="panel"><b>${esc(label(y))}</b>${slots(y)}
-      <div class="line">${btn('compatible', 'Donantes compatibles', 'green', id)}${btn('wish', '+ Añadir habilidad', '', id)}
-      ${btn('editReceiver', 'Editar', 'blue', id)}${btn('delReceiver', 'Eliminar', 'red', id)}</div></div>`;
+      <div class="line">${btn('compatible', 'Donantes compatibles', 'green', id)}
+      ${btn('editReceiver', 'Editar', 'blue', id)}${btn('delReceiver', 'Eliminar', 'red', id)}</div>
+      ${btn('wish', '+ Añadir habilidad', 'wide', id)}</div>`;
     }).join('') || '<div class="panel">Sin resultados</div>';
   },
   find() {
@@ -396,6 +397,14 @@ const donorLines = (y, skill) => donorsOf(skill).map(x => {
   const ids = `type="button" data-donor="${x.id}" data-receiver="${y.id}"`;
   return `<div class="line"><b>${esc(x.skill)}</b><div class="muted">Donante: ${esc(x.name)}</div>${btn('quickReceive', 'RECIBIR', 'blue', ids)}${btn('quick', 'Reservar', 'orange', ids)}</div>`;
 }).join('');
+
+// Lista de donantes de una habilidad, con la opción de no elegir ninguno al final.
+const donorChoice = (y, skill) => (donorLines(y, skill) || '<p>Ningún donante disponible tiene esta habilidad.</p>') +
+  btn('noDonor', 'RECIBIR SIN DONANTE', 'green wide', `type="button" data-id="${y.id}" data-skill="${esc(skill)}"`);
+function receiveAlone(y, skill) {
+  if (!confirm(`¿Marcar «${skill}» como recibida por ${y.name} sin donante?`)) return;
+  commit('Habilidad recibida', () => { y.skills.push(skill); unwish(y, skill); });
+}
 
 // Devuelve un mensaje de error, o '' si se reservó.
 function reserve(donorId, receiverId) {
@@ -533,7 +542,7 @@ const actions = {
   },
   seek(el) {
     const y = find('receivers', +el.dataset.id), skill = el.dataset.skill;
-    openForm('Donantes de ' + skill, donorLines(y, skill) || '<p>Ningún donante disponible tiene esta habilidad.</p>');
+    openForm('Donantes de ' + skill, donorChoice(y, skill));
   },
   receive(el) {
     const y = find('receivers', +el.dataset.id), skill = el.dataset.skill;
@@ -545,11 +554,12 @@ const actions = {
       });
       return;
     }
-    const who = donorsOf(skill);
-    if (who.length === 1) return receiveFrom(who[0].id, y.id);
-    if (who.length) return openForm('¿De qué donante?', donorLines(y, skill));
-    if (confirm(`Ningún donante tiene «${skill}». ¿Marcarla como recibida igualmente?`))
-      commit('Habilidad recibida', () => { y.skills.push(skill); unwish(y, skill); });
+    if (donorsOf(skill).length) return openForm('¿De qué donante?', donorChoice(y, skill));
+    receiveAlone(y, skill);
+  },
+  noDonor(el) {
+    $('dlg').close();
+    receiveAlone(find('receivers', +el.dataset.id), el.dataset.skill);
   },
   quickReceive(el) {
     $('dlg').close();
