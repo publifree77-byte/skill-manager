@@ -8,7 +8,7 @@ const SKILLS = [
   // Regate y control de balón
   'Amago por detrás y giro', 'Bicicleta', 'Control con la suela', 'Doble toque', 'Elástica', 'Marsellesa', 'Rebote interior', 'Recorte con giro', 'Sombrero', 'Toque de espuela',
   // Disparo y finalización
-  'Cabeceador', 'Disparo ascendente', 'Disparo con rosca', 'Disparo descendente', 'Disparo lejano', 'Disparo lejano con rosca', 'Especialista en penaltis', 'Finalización acrobática', 'Folha seca', 'Remate al primer toque', 'Vaselina',
+  'Cabeceador', 'Disparo ascendente', 'Disparo con rosca', 'Disparo descendente', 'Disparo lejano con rosca', 'Especialista en penaltis', 'Finalización acrobática', 'Folha seca', 'Remate al primer toque', 'Tiro de larga distancia', 'Vaselina',
   // Pase y centro
   'Centro con rosca', 'Pase al primer toque', 'Pase bombeado bajo', 'Pase en profundidad', 'Pase medido', 'Pase sin mirar', 'Rabona', 'Tiro con el exterior',
   // Defensa y portería
@@ -17,15 +17,15 @@ const SKILLS = [
   'As en la manga', 'Capitanía', 'Delantero atrasado', 'Espíritu de lucha', 'Picardía', 'Saque de banda largo'
 ];
 // Otros nombres con los que también se puede buscar (Latinoamérica)
-const ALIASES = { 'Recorte con giro': 'Cortada', 'Toque de espuela': 'Espuela', 'Disparo lejano': 'Tiro de larga distancia', 'Parapenaltis': 'Atajapenaltis', 'As en la manga': 'Súper refuerzo' };
+const ALIASES = { 'Recorte con giro': 'Cortada', 'Toque de espuela': 'Espuela', 'Tiro de larga distancia': 'Disparo lejano', 'Parapenaltis': 'Atajapenaltis', 'As en la manga': 'Súper refuerzo' };
 // Nombres de versiones anteriores de la app -> nombres actuales
 const OLD_NAMES = {
   'Cabeceo': 'Cabeceador', 'Centro preciso': 'Centro con rosca', 'Pase ponderado': 'Pase medido', 'Giro de Marsella': 'Marsellesa', 'Intercepción': 'Interceptador',
   'Super suplente': 'As en la manga', 'Disparo sin rotación': 'Folha seca', 'Exterior del pie': 'Tiro con el exterior', 'Acrobacias': 'Finalización acrobática',
   'Bicicletas': 'Bicicleta', 'Taconazo': 'Toque de espuela', 'Despeje tendido PT': 'Patadón en corto',
-  'Despeje largo PT': 'Patadón en largo', 'Saque largo PT': 'Saque de meta largo', 'Malicia': 'Picardía'
+  'Despeje largo PT': 'Patadón en largo', 'Saque largo PT': 'Saque de meta largo', 'Malicia': 'Picardía', 'Disparo lejano': 'Tiro de larga distancia'
 };
-const CATALOG_VERSION = 3;
+const CATALOG_VERSION = 4;
 const MAX = 5;
 
 /* ---------- utilidades ---------- */
@@ -53,6 +53,17 @@ function migrate(x) {
   });
   if (x.custom) x.custom = x.custom.map(swap);
   if (x.renamed) x.renamed = Object.fromEntries(Object.entries(x.renamed).map(([k, v]) => [swap(k), v]));
+  // Las habilidades anotadas a mano eran en realidad las deseadas: solo quedan como
+  // recibidas las que constan en el historial de transferencias.
+  ACCOUNTS.forEach(a => {
+    const d = x.db[a];
+    d.receivers.forEach(y => {
+      const got = y.skills.filter(s => d.transfers.some(t => t.receiver === y.id && norm(t.skill) === norm(s)));
+      const manual = y.skills.filter(s => !got.includes(s));
+      y.skills = got;
+      y.wanted = [...new Set([...manual, ...(y.wanted || [])])];
+    });
+  });
   x.version = CATALOG_VERSION;
   return x;
 }
@@ -125,7 +136,9 @@ function undo() {
 const acc = () => data.db[route.account];
 const find = (list, id) => acc()[list].find(x => x.id === id);
 const pending = y => acc().reservations.filter(r => r.receiver === y.id);
-const free = y => Math.max(0, MAX - y.skills.length - pending(y).length);
+// Habilidades de la lista de un receptor: recibidas, reservadas y deseadas.
+const total = y => y.skills.length + pending(y).length + wishes(y).length;
+const full = () => alert(`Este jugador ya tiene ${MAX} habilidades`);
 const has = (y, skill, ignore) => [...y.skills.filter((s, i) => i !== ignore), ...pending(y).map(r => r.skill)].some(s => norm(s) === norm(skill));
 const label = y => y.name + ' · ' + y.type + ' ' + y.edition;
 const catalog = () => {
@@ -142,6 +155,34 @@ const catalog = () => {
 const aliases = s => Object.hasOwn(ALIASES, s) ? ALIASES[s] : '';
 const exact = s => catalog().find(c => norm(c) === norm(s));
 const known = s => exact(s) || catalog().find(c => aliases(c) && norm(aliases(c)) === norm(s));
+
+/* ---------- nombres de jugadores ---------- */
+const playerNames = () => {
+  const all = new Map();
+  ACCOUNTS.forEach(a => {
+    const d = data.db[a];
+    [...d.donors.map(x => x.name), ...d.receivers.map(y => y.name), ...d.reservations.map(r => r.from), ...d.transfers.map(r => r.from)]
+      .forEach(n => { if (!all.has(norm(n))) all.set(norm(n), n); });
+  });
+  return [...all.values()].sort((a, b) => a.localeCompare(b, 'es'));
+};
+// Número de letras que hay que cambiar, añadir, quitar o intercambiar.
+function distance(a, b) {
+  const t = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => i && j ? 0 : i + j));
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    t[i][j] = Math.min(t[i - 1][j] + 1, t[i][j - 1] + 1, t[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) t[i][j] = Math.min(t[i][j], t[i - 2][j - 2] + 1);
+  }
+  return t[a.length][b.length];
+}
+// Devuelve el nombre ya guardado si es el mismo o si parece una errata y se acepta.
+function fixName(name) {
+  const key = norm(name), all = playerNames();
+  const same = all.find(n => norm(n) === key);
+  if (same) return same;
+  const near = all.find(n => key.length > 3 && distance(norm(n), key) <= (key.length > 8 ? 2 : 1));
+  return near && confirm(`Ya existe «${near}».\n\nAceptar: usar «${near}».\nCancelar: guardar «${name}» como otro jugador.`) ? near : name;
+}
 
 /* ---------- navegación (también con el botón atrás del móvil) ---------- */
 let route = { page: 'home', account: '', i: 0 };
@@ -172,12 +213,13 @@ const combo = (id, placeholder, value = '', extra = '') => `<div class="combo"><
 let picks = [];       // habilidades elegidas en el formulario de receptor
 let pickLimit = MAX;
 const chips = () => `<small>${picks.length} de ${pickLimit} habilidades</small><div>${picks.map((s, i) => btn('unpick', esc(s) + ' ✕', 'chip', `type="button" data-index="${i}" aria-label="Quitar ${esc(s)}"`)).join('')}</div>`;
-const picker = () => `<label for="pick">Habilidades que ya tiene</label>${combo('pick', 'Escribe o elige una habilidad', '', 'data-pick')}<div id="chips">${chips()}</div>`;
+const picker = () => `<label for="pick">HABILIDADES</label>${combo('pick', 'Escribe o elige una habilidad', '', 'data-pick')}<div id="chips">${chips()}</div>`;
 function addPick(text) {
   const skill = known(text);
   if (!skill) return false;
-  if (picks.length >= pickLimit) { alert(`Máximo ${pickLimit} habilidades`); return true; }
-  if (!picks.some(s => norm(s) === norm(skill))) picks.push(skill);
+  if (picks.some(s => norm(s) === norm(skill))) return true;
+  if (picks.length >= pickLimit) { full(); return true; }
+  picks.push(skill);
   $('chips').innerHTML = chips();
   return true;
 }
@@ -191,7 +233,9 @@ const search = (key, placeholder) => `<input id="q" data-search="${key}" placeho
 const matches = (key, ...fields) => { const text = norm(fields.join(' ')); return norm(query[key] || '').split(' ').every(w => text.includes(w)); };
 
 // Deseadas que caben en las casillas libres y aún no se tienen.
-const wishes = y => (y.wanted || []).filter(s => !has(y, s)).slice(0, free(y));
+const wishes = y => (y.wanted || []).filter(s => !has(y, s)).slice(0, Math.max(0, MAX - y.skills.length - pending(y).length));
+const wants = (y, skill) => wishes(y).some(s => norm(s) === norm(skill));
+const canTake = (y, skill) => !has(y, skill) && (wants(y, skill) || total(y) < MAX);
 const donorsOf = skill => acc().donors.filter(x => !x.reserved && norm(x.skill) === norm(skill));
 const unwish = (y, skill) => { if (y.wanted) y.wanted = y.wanted.filter(s => norm(s) !== norm(skill)); };
 const nameKey = s => norm(s).split(' ').sort().join(' ');
@@ -205,14 +249,17 @@ function similar(text) {
 const day = iso => { const t = new Date(iso); return isNaN(t) ? '' : t.toLocaleDateString('es-ES'); };
 
 function slots(y) {
-  const got = y.skills.map((s, i) => `<div class="slot used"><span>✓ ${esc(s)}</span>${btn('removeSkill', 'Quitar', 'red', `data-id="${y.id}" data-index="${i}"`)}</div>`);
-  const held = pending(y).map(r => `<div class="slot held"><span>🔒 ${esc(r.skill)}<small>Reservada · donante: ${esc(r.from)}</small></span></div>`);
-  const wanted = wishes(y).map(skill => {
-    const who = donorsOf(skill), attrs = `data-id="${y.id}" data-skill="${esc(skill)}"`;
-    return `<div class="slot ${who.length ? 'ready' : 'missing'}"><span>★ ${esc(skill)}<small>${who.length ? 'Disponible: ' + esc(who.map(x => x.name).join(', ')) : 'Ningún donante la tiene'}</small></span><span class="acts">${who.length ? btn('claim', 'Reservar', 'orange', attrs) : ''}${btn('dropWish', 'Quitar', '', attrs)}</span></div>`;
+  const remove = (kind, skill) => btn('dropSkill', '✕', 'red x', `data-id="${y.id}" data-kind="${kind}" data-skill="${esc(skill)}" aria-label="Eliminar ${esc(skill)}"`);
+  const receive = skill => btn('receive', 'RECIBIR', 'blue', `data-id="${y.id}" data-skill="${esc(skill)}"`);
+  const row = (cls, title, note, buttons) => `<div class="slot ${cls}"><span>${title}<small>${note}</small></span><span class="acts">${buttons}</span></div>`;
+  const got = y.skills.map(s => row('used', '✓ ' + esc(s), 'Recibida', remove('got', s)));
+  const held = pending(y).map(r => row('held', '🔒 ' + esc(r.skill), 'Reservada · donante: ' + esc(r.from), receive(r.skill) + remove('held', r.skill)));
+  const wanted = wishes(y).map(s => {
+    const who = donorsOf(s);
+    return row('', '★ ' + esc(s), who.length ? 'Disponible: ' + esc([...new Set(who.map(x => x.name))].join(', ')) : 'Sin donante',
+      btn('seek', 'BUSCAR DONANTE', 'orange', `data-id="${y.id}" data-skill="${esc(s)}"`) + receive(s) + remove('wanted', s));
   });
-  const empty = Array.from({ length: free(y) - wanted.length }, () => btn('wish', '+ Libre · elegir habilidad deseada', 'slot', `data-id="${y.id}"`));
-  return `<div class="slots">${[...got, ...held, ...wanted, ...empty].join('')}</div><small>${got.length} RECIBIDAS · ${held.length} RESERVADAS · ${free(y)} LIBRES</small>`;
+  return `<div class="slots">${[...got, ...held, ...wanted].join('')}</div><small>${total(y)} de ${MAX} HABILIDADES · ${got.length} RECIBIDAS</small>`;
 }
 
 /* ---------- listas filtrables ---------- */
@@ -231,10 +278,10 @@ const lists = {
     }).join('') || 'Sin resultados';
   },
   receivers() {
-    return acc().receivers.filter(y => matches('receivers', label(y), ...y.skills, ...y.skills.map(aliases))).map(y => {
+    return acc().receivers.filter(y => { const all = [...y.skills, ...pending(y).map(r => r.skill), ...wishes(y)]; return matches('receivers', label(y), ...all, ...all.map(aliases)); }).map(y => {
       const id = `data-id="${y.id}"`;
       return `<div class="panel"><b>${esc(label(y))}</b>${slots(y)}
-      <div class="line">${free(y) ? btn('compatible', 'Donantes compatibles', 'green', id) + btn('existing', 'Registrar habilidad ya recibida', '', id) : ''}
+      <div class="line">${btn('compatible', 'Donantes compatibles', 'green', id)}${btn('wish', '+ Añadir habilidad', '', id)}
       ${btn('editReceiver', 'Editar', 'blue', id)}${btn('delReceiver', 'Eliminar', 'red', id)}</div></div>`;
     }).join('') || '<div class="panel">Sin resultados</div>';
   },
@@ -285,10 +332,10 @@ const pages = {
     ${tile('skills', 'purple', '✦', 'HABILIDADES', 'Catálogo')}
     ${tile('backup', '', '▣', 'COPIA DE SEGURIDAD', 'Ambas cuentas')}</div>`;
   },
-  donors: () => `<h2>DONANTES</h2><div class="panel"><label for="skill">Nuevo donante</label>${combo('skill', '1. Habilidad', lastSkill)}<input id="name" placeholder="2. Jugador donante" aria-label="Jugador donante">${btn('addDonor', 'Añadir')}</div>
-    <div class="panel">${combo('q', 'Buscar por habilidad o jugador', query.donors || '', 'data-search="donors"')}<div>${btn('group', 'Por habilidad', groupBy === 'skill' ? 'blue' : 'off', 'data-by="skill"')} ${btn('group', 'Por jugador', groupBy === 'name' ? 'blue' : 'off', 'data-by="name"')}</div><div id="list">${lists.donors()}</div></div>`,
-  receivers: () => `<h2>RECEPTORES</h2><div class="panel"><input id="name" placeholder="Nombre y apellidos" aria-label="Nombre y apellidos" autocomplete="off"><div id="same"></div><select id="type" aria-label="Tipo">${options(TYPES)}</select><input id="edition" placeholder="Año o edición" aria-label="Año o edición">${picker()}${btn('addReceiver', 'Añadir receptor')}</div>
-    <div class="panel">${search('receivers', 'Buscar por nombre, apellidos o habilidad')}</div><div id="list">${lists.receivers()}</div>`,
+  donors: () => `<h2>DONANTES</h2><div class="panel"><label for="skill">Nuevo donante</label>${combo('skill', '1. Habilidad', lastSkill)}${combo('name', '2. Jugador donante', '', 'data-source="names"')}${btn('addDonor', 'Añadir')}</div>
+    <div class="panel">${combo('q', 'Buscar por habilidad o jugador', query.donors || '', 'data-search="donors" data-source="all"')}<div>${btn('group', 'Por habilidad', groupBy === 'skill' ? 'blue' : 'off', 'data-by="skill"')} ${btn('group', 'Por jugador', groupBy === 'name' ? 'blue' : 'off', 'data-by="name"')}</div><div id="list">${lists.donors()}</div></div>`,
+  receivers: () => `<h2>RECEPTORES</h2><div class="panel">${combo('name', 'Nombre y apellidos', '', 'data-source="names"')}<div id="same"></div><select id="type" aria-label="Tipo">${options(TYPES)}</select><input id="edition" placeholder="Año o edición" aria-label="Año o edición">${picker()}${btn('addReceiver', 'Añadir receptor')}</div>
+    <div class="panel">${combo('q', 'Buscar por nombre, apellidos o habilidad', query.receivers || '', 'data-search="receivers" data-source="all"')}</div><div id="list">${lists.receivers()}</div>`,
   transfers: () => `<h2>TRANSFERENCIAS</h2><div class="panel"><label for="find">Buscar habilidad</label>${combo('find', 'Escribe o elige una habilidad', query.find || '', 'data-search="find"')}<div id="list-find">${lists.find()}</div></div>
     <div class="panel"><b>Reservadas, pendientes de confirmar</b>${reserved()}</div>
     <div class="panel">${search('history', 'Buscar en el historial')}<div id="list-history">${lists.history()}</div>${btn('csv', 'Exportar historial (CSV)', 'blue')}</div>`,
@@ -332,13 +379,31 @@ function announce(donor) {
 const twice = text => confirm(text) && confirm('Confirmación definitiva. ¿Continuar?');
 
 /* ---------- operaciones ---------- */
+// Pasa la habilidad al receptor y la quita de la lista del donante.
+function transfer(r, y) {
+  y.skills.push(r.skill);
+  unwish(y, r.skill);
+  acc().transfers.push({ ...r, date: new Date().toISOString() });
+  acc().donors = acc().donors.filter(x => x.id !== r.donor);
+}
+function receiveFrom(donorId, receiverId) {
+  const x = find('donors', donorId), y = find('receivers', receiverId);
+  if (!x || !y || x.reserved || !canTake(y, x.skill)) return alert('No se puede recibir esa habilidad');
+  if (!confirm(`¿${y.name} recibe «${x.skill}» de ${x.name}?`)) return;
+  commit('Habilidad recibida', () => transfer({ id: ++data.seq, donor: x.id, receiver: y.id, skill: x.skill, from: x.name, to: label(y) }, y));
+}
+const donorLines = (y, skill) => donorsOf(skill).map(x => {
+  const ids = `type="button" data-donor="${x.id}" data-receiver="${y.id}"`;
+  return `<div class="line"><b>${esc(x.skill)}</b><div class="muted">Donante: ${esc(x.name)}</div>${btn('quickReceive', 'RECIBIR', 'blue', ids)}${btn('quick', 'Reservar', 'orange', ids)}</div>`;
+}).join('');
+
 // Devuelve un mensaje de error, o '' si se reservó.
 function reserve(donorId, receiverId) {
   const x = find('donors', donorId), y = find('receivers', receiverId);
   if (!x || !y) return 'Selecciona ambos jugadores';
   if (x.reserved) return 'Esa habilidad ya está reservada';
-  if (!free(y)) return 'Sin plazas libres';
   if (has(y, x.skill)) return 'Habilidad duplicada';
+  if (!canTake(y, x.skill)) return `Este jugador ya tiene ${MAX} habilidades`;
   commit(`Reservada para ${y.name}`, () => {
     x.reserved = true;
     unwish(y, x.skill);
@@ -366,8 +431,12 @@ const actions = {
 
   addDonor() {
     if (!val('name') || !val('skill')) return alert('Introduce habilidad y jugador');
-    const name = val('name'), skill = known(val('skill'));
+    const skill = known(val('skill'));
     if (!skill) return alert('Esa habilidad no está en la lista. Puedes añadirla en HABILIDADES.');
+    const name = fixName(val('name'));
+    if (acc().donors.some(x => norm(x.name) === norm(name) && norm(x.skill) === norm(skill))) {
+      if (!confirm(`${name} ya figura con «${skill}». ¿Añadirla otra vez?`)) return;
+    }
     lastSkill = skill;
     const donor = { name, skill, reserved: false };
     commit('Donante añadido', () => acc().donors.push({ id: ++data.seq, ...donor }));
@@ -440,28 +509,59 @@ const actions = {
   },
   wish(el) {
     const y = find('receivers', +el.dataset.id);
-    openForm('Habilidad deseada', combo('eSkill', 'Escribe o elige una habilidad'), () => {
+    if (total(y) >= MAX) return full();
+    openForm('Añadir habilidad', combo('eSkill', 'Escribe o elige una habilidad'), () => {
       const skill = known(val('eSkill'));
       if (!skill) { alert('Elige una habilidad de la lista'); return false; }
-      if (has(y, skill) || wishes(y).some(s => norm(s) === norm(skill))) { alert('Ese jugador ya la tiene, reservada o deseada'); return false; }
-      commit('Habilidad deseada añadida', () => { y.wanted = [...wishes(y), skill]; });
+      if (has(y, skill) || wants(y, skill)) { alert('Ese jugador ya tiene esa habilidad en su lista'); return false; }
+      commit('Habilidad añadida', () => { y.wanted = [...wishes(y), skill]; });
     });
   },
-  dropWish(el) {
-    const y = find('receivers', +el.dataset.id);
-    commit('Deseo quitado', () => unwish(y, el.dataset.skill));
+  dropSkill(el) {
+    const y = find('receivers', +el.dataset.id), { kind, skill } = el.dataset;
+    if (!twice(`¿Eliminar «${skill}» de ${y.name}?`)) return;
+    commit('Habilidad eliminada', () => {
+      if (kind === 'got') y.skills = y.skills.filter(s => s !== skill);
+      else if (kind === 'wanted') unwish(y, skill);
+      else {
+        const r = pending(y).find(r => r.skill === skill);
+        const x = find('donors', r.donor);
+        if (x) x.reserved = false;
+        acc().reservations = acc().reservations.filter(z => z !== r);
+      }
+    });
   },
-  claim(el) {
+  seek(el) {
     const y = find('receivers', +el.dataset.id), skill = el.dataset.skill;
-    openForm('Reservar ' + skill, donorsOf(skill).map(x =>
-      `<div class="line">Donante: <b>${esc(x.name)}</b><br>${btn('quick', 'Reservar', 'orange', `type="button" data-donor="${x.id}" data-receiver="${y.id}"`)}</div>`).join(''));
+    openForm('Donantes de ' + skill, donorLines(y, skill) || '<p>Ningún donante disponible tiene esta habilidad.</p>');
+  },
+  receive(el) {
+    const y = find('receivers', +el.dataset.id), skill = el.dataset.skill;
+    const r = pending(y).find(r => r.skill === skill);
+    if (r) {
+      if (confirm(`¿${y.name} recibe «${skill}» de ${r.from}?`)) commit('Habilidad recibida', () => {
+        transfer(r, y);
+        acc().reservations = acc().reservations.filter(z => z !== r);
+      });
+      return;
+    }
+    const who = donorsOf(skill);
+    if (who.length === 1) return receiveFrom(who[0].id, y.id);
+    if (who.length) return openForm('¿De qué donante?', donorLines(y, skill));
+    if (confirm(`Ningún donante tiene «${skill}». ¿Marcarla como recibida igualmente?`))
+      commit('Habilidad recibida', () => { y.skills.push(skill); unwish(y, skill); });
+  },
+  quickReceive(el) {
+    $('dlg').close();
+    receiveFrom(+el.dataset.donor, +el.dataset.receiver);
   },
 
   addReceiver() {
     if (!val('name')) return alert('Introduce nombre');
     if (!takePending()) return;
-    if (duplicate(val('name'), val('type'), val('edition'))) return alert('Ese jugador ya existe con el mismo tipo y edición');
-    const y = { name: val('name'), type: val('type'), edition: val('edition'), skills: picks };
+    const name = fixName(val('name'));
+    if (duplicate(name, val('type'), val('edition'))) return alert('Ese jugador ya existe con el mismo tipo y edición');
+    const y = { name, type: val('type'), edition: val('edition'), skills: [], wanted: picks };
     picks = [];
     commit('Receptor añadido', () => acc().receivers.push({ id: ++data.seq, ...y }));
   },
@@ -470,16 +570,16 @@ const actions = {
     const types = TYPES.includes(y.type) ? TYPES : [...TYPES, y.type];
     // El selector del formulario de alta se quita para no repetir identificadores.
     document.querySelector('#view #pick')?.closest('.panel').remove();
-    picks = [...y.skills];
-    pickLimit = MAX - pending(y).length;
+    picks = wishes(y);
+    pickLimit = MAX - y.skills.length - pending(y).length;
     openForm('Editar receptor', `<label for="eName">Nombre</label><input id="eName" value="${esc(y.name)}"><label for="eType">Tipo</label><select id="eType">${options(types, y.type)}</select><label for="eEdition">Año o edición</label><input id="eEdition" value="${esc(y.edition)}">${picker()}`, () => {
       const name = val('eName');
       if (!name) { alert('Introduce nombre'); return false; }
       if (!takePending()) return false;
       if (duplicate(name, val('eType'), val('eEdition'), y)) { alert('Ese jugador ya existe con el mismo tipo y edición'); return false; }
-      if (picks.some(s => pending(y).some(r => norm(r.skill) === norm(s)))) { alert('Una de esas habilidades ya está reservada para este jugador'); return false; }
+      if (picks.some(s => has(y, s))) { alert('Una de esas habilidades ya está recibida o reservada'); return false; }
       commit('Receptor actualizado', () => {
-        Object.assign(y, { name, type: val('eType'), edition: val('eEdition'), skills: picks });
+        Object.assign(y, { name, type: val('eType'), edition: val('eEdition'), wanted: picks });
         pending(y).forEach(r => { r.to = label(y); });
       });
     });
@@ -494,26 +594,11 @@ const actions = {
       acc().receivers = acc().receivers.filter(z => z !== y);
     });
   },
-  existing(el) {
-    const y = find('receivers', +el.dataset.id);
-    openForm('Habilidad ya recibida', combo('eSkill', 'Escribe o elige una habilidad'), () => {
-      const skill = known(val('eSkill'));
-      if (!skill) { alert('Elige una habilidad de la lista'); return false; }
-      if (!free(y) || has(y, skill)) { alert('Sin plazas libres o habilidad duplicada'); return false; }
-      commit('Habilidad registrada', () => { y.skills.push(skill); unwish(y, skill); });
-    });
-  },
-  removeSkill(el) {
-    const y = find('receivers', +el.dataset.id), i = +el.dataset.index;
-    if (confirm(`¿Quitar «${y.skills[i]}» de ${y.name}? El historial no cambia y el donante no se recupera.`)) commit('Habilidad quitada', () => y.skills.splice(i, 1));
-  },
   compatible(el) {
     const y = find('receivers', +el.dataset.id);
-    const list = acc().donors.filter(x => !x.reserved && !has(y, x.skill));
-    openForm('Donantes para ' + y.name, list.map(x => {
-      const ids = `type="button" data-donor="${x.id}" data-receiver="${y.id}"`;
-      return `<div class="line"><b>${esc(x.skill)}</b><div class="muted">Donante: ${esc(x.name)}</div>${btn('quick', 'Reservar', 'orange', ids)}</div>`;
-    }).join('') || '<p>No hay donantes compatibles disponibles.</p>');
+    const wanted = wishes(y);
+    openForm('Donantes para ' + y.name, wanted.map(s => donorLines(y, s)).join('') ||
+      `<p>${wanted.length ? 'No hay donantes compatibles disponibles.' : 'No hay habilidades pendientes definidas.'}</p>`);
   },
   quick(el) {
     $('dlg').close();
@@ -522,19 +607,17 @@ const actions = {
   },
   assign(el) {
     const x = find('donors', +el.dataset.id);
-    const list = acc().receivers.filter(y => free(y) && !has(y, x.skill));
+    const list = acc().receivers.filter(y => canTake(y, x.skill));
     openForm('Asignar ' + x.skill, list.map(y =>
-      `<div class="line"><b>${esc(label(y))}</b><div class="muted">${free(y)} casillas libres</div>${btn('quick', 'Reservar', 'orange', `type="button" data-donor="${x.id}" data-receiver="${y.id}"`)}</div>`
-    ).join('') || '<p>Ningún receptor tiene una casilla libre para esta habilidad.</p>');
+      `<div class="line"><b>${esc(label(y))}</b><div class="muted">${wants(y, x.skill) ? 'La tiene en su lista' : MAX - total(y) + ' huecos libres'}</div>${btn('quick', 'Reservar', 'orange', `type="button" data-donor="${x.id}" data-receiver="${y.id}"`)}</div>`
+    ).join('') || '<p>Ningún receptor puede recibir esta habilidad.</p>');
   },
   complete(el) {
     const r = find('reservations', +el.dataset.id), y = find('receivers', r.receiver);
     if (!y || y.skills.length >= MAX) return alert('Sin plazas');
     if (!confirm(`¿Transferir «${r.skill}» a ${r.to}? El donante se consumirá.`)) return;
     commit('Transferencia realizada', () => {
-      y.skills.push(r.skill);
-      acc().transfers.push({ ...r, date: new Date().toISOString() });
-      acc().donors = acc().donors.filter(x => x.id !== r.donor);
+      transfer(r, y);
       acc().reservations = acc().reservations.filter(x => x !== r);
     });
   },
@@ -571,10 +654,19 @@ const actions = {
 /* ---------- desplegable con autocompletado ---------- */
 function showOptions(input, all) {
   const box = input.nextElementSibling;
-  const text = all ? '' : norm(input.value);
-  const list = catalog().filter(s => norm(s + ' ' + aliases(s)).includes(text))
-    .sort((a, b) => norm(b).startsWith(text) - norm(a).startsWith(text));
-  box.innerHTML = list.map(s => `<div role="option" data-option="${esc(s)}">${esc(s)}${aliases(s) ? ` <span class="muted">(${esc(aliases(s))})</span>` : ''}</div>`).join('');
+  const source = input.dataset.source || 'skills';
+  const typed = norm(input.value);
+  const text = all && source === 'skills' ? '' : typed;
+  const words = text.split(' ');
+  const items = [
+    ...(source !== 'skills' ? playerNames().map(n => [n, '']) : []),
+    ...(source !== 'names' ? catalog().map(s => [s, aliases(s)]) : [])
+  ];
+  // Los campos de jugador solo listan cuando ya se ha escrito algo.
+  const list = source !== 'skills' && !typed ? [] : items
+    .filter(([v, a]) => words.every(w => norm(v + ' ' + a).includes(w)))
+    .sort((a, b) => norm(b[0]).startsWith(text) - norm(a[0]).startsWith(text));
+  box.innerHTML = list.map(([v, a]) => `<div role="option" data-option="${esc(v)}">${esc(v)}${a ? ` <span class="muted">(${esc(a)})</span>` : ''}</div>`).join('');
   box.hidden = !list.length;
   input.setAttribute('aria-expanded', String(!box.hidden));
 }
@@ -586,7 +678,7 @@ function choose(input, value) {
   input.value = value;
   hideOptions(input);
   if (input.dataset.pick !== undefined) { addPick(value); input.value = ''; }
-  if (input.dataset.search) input.dispatchEvent(new Event('input', { bubbles: true }));
+  if (input.dataset.search || input.id === 'name') input.dispatchEvent(new Event('input', { bubbles: true }));
   hideOptions(input);
 }
 const isCombo = el => el.matches?.('[data-combo]');
@@ -615,7 +707,7 @@ document.addEventListener('keydown', e => {
     items[i].classList.add('on');
     items[i].scrollIntoView({ block: 'nearest' });
   } else if (e.key === 'Enter' && !box.hidden) {
-    const pick = items[i] || (input.value.trim() && !input.dataset.search ? items[0] : null);
+    const pick = items[i] || (input.value.trim() && !input.dataset.search && !input.dataset.source ? items[0] : null);
     if (pick) { e.preventDefault(); choose(input, pick.dataset.option); }
   } else if (e.key === 'Escape' && !box.hidden) {
     e.preventDefault();
